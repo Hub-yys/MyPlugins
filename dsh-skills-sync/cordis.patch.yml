@@ -47,5 +47,10 @@
           plugins: true
           skills: false
 
+        # A project whose files changed more recently than this is not published
+        # automatically: it is probably still being written. Naming it in
+        # plugins_sync_push skips the wait.
+        pluginSettleSeconds: 120
+
         # Working clones + sync baselines. Defaults to $DSH_HOME/skills-sync.
         cacheDir: ~/.dsh/skills-sync

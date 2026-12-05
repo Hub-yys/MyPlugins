@@ -86,6 +86,15 @@ export function normalizeConfig(config, defaults = {}) {
     pluginMessageTemplate: String(
       raw.pluginCommitMessage ?? defaults.pluginCommitMessage ?? "Publish plugins: {summary}",
     ).trim(),
+    /**
+     * A project whose files changed more recently than this is not published
+     * yet. It keeps an editor's half-finished save, or a plugin rewriting its
+     * own files, from turning every tick into a commit.
+     */
+    pluginSettleMs: (() => {
+      const seconds = Number(raw.pluginSettleSeconds ?? defaults.pluginSettleSeconds ?? 120);
+      return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : 120_000;
+    })(),
 
     autoSync,
   };

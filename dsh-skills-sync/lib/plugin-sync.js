@@ -28,20 +28,31 @@ function excerpt(items, limit = LIST_LIMIT) {
  * the first time. A baseline is what makes a later divergence meaningful — if
  * GitHub moved since this machine last pushed, that is someone else's edit and
  * it is surfaced as a conflict instead of being overwritten.
+ *
+ * A project whose files changed within `settleMs` is treated as still being
+ * written and waits for the next run. Without that, a project under active
+ * development — or one a running plugin rewrites on its own — is republished on
+ * every tick and never reaches a settled state.
  */
-export function classifyPlugins({ localPlugins, remotePlugins, baseline }) {
+export function classifyPlugins({ localPlugins, remotePlugins, baseline, settleMs = 0, now = Date.now() }) {
   const names = new Set([...localPlugins.keys(), ...remotePlugins.keys()]);
   const rows = [];
   for (const name of [...names].sort()) {
     const local = localPlugins.get(name);
     const remote = remotePlugins.get(name);
     const base = baseline[name];
+    const ageMs = local ? now - (local.mtimeMs ?? 0) : Number.POSITIVE_INFINITY;
+    const settling = settleMs > 0 && ageMs < settleMs;
 
     let action;
     let firstPublish = false;
     if (local && remote) {
+      // Identity is checked before the settle guard: a project that already
+      // matches GitHub has nothing to publish, so its freshness is irrelevant.
       if (samePluginContent(local, remote)) {
         action = "in-sync";
+      } else if (settling) {
+        action = "settling";
       } else if (base === undefined) {
         // Never published from this machine: local wins, it is the source.
         action = "push";
@@ -54,8 +65,12 @@ export function classifyPlugins({ localPlugins, remotePlugins, baseline }) {
         action = "conflict";
       }
     } else if (local && !remote) {
-      action = "push";
-      firstPublish = true;
+      if (settling) {
+        action = "settling";
+      } else {
+        action = "push";
+        firstPublish = true;
+      }
     } else {
       // Present on GitHub, absent here: report only. Pulling would put code the
       // user deleted back on their disk, which this direction promises not to do.
@@ -66,6 +81,7 @@ export function classifyPlugins({ localPlugins, remotePlugins, baseline }) {
       name,
       action,
       firstPublish,
+      settledInMs: settling ? Math.max(0, Math.round(settleMs - ageMs)) : 0,
       localHash: local?.hash ?? null,
       remoteHash: remote?.hash ?? null,
       localFiles: local?.fileCount ?? 0,
@@ -89,6 +105,8 @@ export function describePluginRow(row) {
       return row.firstPublish
         ? `${row.name}: not yet published, ${row.localFiles} files → will be published`
         : `${row.name}: local changed, ${row.localFiles} files → will be updated on GitHub`;
+    case "settling":
+      return `${row.name}: files changed ${row.settledInMs > 0 ? `${Math.ceil(row.settledInMs / 1000)}s ago` : "moments ago"} → waits for the next run`;
     case "conflict":
       return row.localHash === null || row.localHash === ""
         ? `${row.name}: cannot be read locally (malformed package.json) → skipped`
@@ -113,7 +131,12 @@ async function load({ config }) {
   );
   const { plugins: remotePlugins } = scanPluginSources([config.repoDir], []);
   const state = readState(config.statePath);
-  const rows = classifyPlugins({ localPlugins, remotePlugins, baseline: state.skills });
+  const rows = classifyPlugins({
+    localPlugins,
+    remotePlugins,
+    baseline: state.skills,
+    settleMs: config.pluginSettleMs,
+  });
   return { clone, localPlugins, remotePlugins, state, rows, perRoot };
 }
 
@@ -130,9 +153,10 @@ export async function pluginStatus({ config }) {
   requireRepoUrl(config);
   const { rows, state, perRoot } = await load({ config });
 
-  const groups = { push: [], conflict: [], inSync: [], remoteOnly: [] };
+  const groups = { push: [], settling: [], conflict: [], inSync: [], remoteOnly: [] };
   for (const row of rows) {
     if (row.action === "push") groups.push.push(row);
+    else if (row.action === "settling") groups.settling.push(row);
     else if (row.action === "conflict") groups.conflict.push(row);
     else if (row.action === "in-sync") groups.inSync.push(row);
     else groups.remoteOnly.push(row);
@@ -158,12 +182,19 @@ export async function pluginStatus({ config }) {
     lines.push("");
   };
   section("Needs push (local → GitHub)", groups.push);
+  section("Waiting to settle (files just changed)", groups.settling);
   section("Conflicts (GitHub changed since the last push)", groups.conflict);
   section("On GitHub only (left alone)", groups.remoteOnly);
   section("In sync", groups.inSync);
 
   if (groups.push.length + groups.conflict.length === 0) {
-    lines.push("Every local plugin is already published.");
+    if (groups.settling.length > 0) {
+      lines.push(
+        `Nothing to do right now: ${groups.settling.length} project(s) changed recently and are waiting to settle.`,
+      );
+    } else {
+      lines.push("Every local plugin is already published.");
+    }
   }
   const withSecrets = rows.filter((row) => row.skippedSecrets.length > 0);
   if (withSecrets.length > 0) {
@@ -181,6 +212,7 @@ export async function pluginStatus({ config }) {
     report: lines.join("\n").trimEnd(),
     counts: {
       push: groups.push.length,
+      settling: groups.settling.length,
       conflict: groups.conflict.length,
       inSync: groups.inSync.length,
       remoteOnly: groups.remoteOnly.length,
@@ -211,10 +243,16 @@ export async function pluginPush({ config, names, force = false, message }) {
   const selected = rows.filter((row) => {
     if (wanted && !wanted.has(row.name)) return false;
     if (row.malformed) return false;
+    // Naming a project explicitly is a human saying "publish it now", which
+    // outranks the settle guard that protects unattended runs.
+    if (row.action === "settling") return wanted !== null;
     if (row.action === "push") return true;
     if (row.action === "conflict") return force;
     return false;
   });
+  const waiting = rows.filter(
+    (row) => row.action === "settling" && wanted === null,
+  );
   const skippedConflicts = rows.filter(
     (row) => row.action === "conflict" && !row.malformed && (!wanted || wanted.has(row.name)) && !force,
   );
@@ -222,6 +260,11 @@ export async function pluginPush({ config, names, force = false, message }) {
   const lines = [];
   if (selected.length === 0) {
     lines.push("Nothing to publish: every local plugin already matches GitHub.");
+    if (waiting.length > 0) {
+      lines.push(
+        `Waiting for ${waiting.length} project(s) whose files changed moments ago: ${excerpt(waiting.map((row) => row.name))}. Run again once the edits stop, or name them explicitly.`,
+      );
+    }
     if (skippedConflicts.length > 0) {
       lines.push(
         `Skipped ${skippedConflicts.length} conflict(s): ${excerpt(skippedConflicts.map((row) => row.name))}. Pass force=true to publish the local copy over GitHub.`,
@@ -264,6 +307,11 @@ export async function pluginPush({ config, names, force = false, message }) {
     `Published ${pushed.length} plugin(s) to ${config.repoUrl} (${config.branch}) at ${result.commit}.`,
     ...lines,
   ];
+  if (waiting.length > 0) {
+    head.push(
+      `Waiting for ${waiting.length} project(s) still being written: ${excerpt(waiting.map((row) => row.name))}.`,
+    );
+  }
   if (skippedConflicts.length > 0) {
     head.push(
       `Skipped ${skippedConflicts.length} conflict(s): ${excerpt(skippedConflicts.map((row) => row.name))}.`,

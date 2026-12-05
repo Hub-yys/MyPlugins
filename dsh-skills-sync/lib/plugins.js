@@ -108,6 +108,11 @@ export function listPluginFiles(dir) {
  *
  * The hash covers the bytes that would be published, so a change anywhere a
  * user would see it — code, locale, icon, patch — moves the fingerprint.
+ *
+ * `mtimeMs` is the newest write time among those files. A caller uses it to
+ * recognise a project that is still being written: republishing a project whose
+ * files changed seconds ago would upload a half-finished state and, if some
+ * other process keeps rewriting it, never reach a settled state at all.
  */
 export function readPlugin(dir, name) {
   const manifest = readManifest(dir);
@@ -118,6 +123,7 @@ export function readPlugin(dir, name) {
       files: [],
       fileCount: 0,
       hash: "",
+      mtimeMs: 0,
       packageName: "",
       version: "",
       description: "",
@@ -127,11 +133,15 @@ export function readPlugin(dir, name) {
   }
   const files = listPluginFiles(dir);
   const hash = createHash("sha256");
+  let mtimeMs = 0;
   for (const file of files) {
     hash.update(file);
     hash.update("\0");
+    const absolute = join(dir, ...file.split("/"));
     try {
-      hash.update(readFileSync(join(dir, ...file.split("/"))));
+      hash.update(readFileSync(absolute));
+      const stat = statSync(absolute, { throwIfNoEntry: false });
+      if (stat && stat.mtimeMs > mtimeMs) mtimeMs = stat.mtimeMs;
     } catch {
       hash.update("<unreadable>");
     }
@@ -165,6 +175,7 @@ export function readPlugin(dir, name) {
     files,
     fileCount: files.length,
     hash: hash.digest("hex").slice(0, 16),
+    mtimeMs,
     packageName: typeof manifest.name === "string" ? manifest.name : "",
     version: typeof manifest.version === "string" ? manifest.version : "",
     description: typeof manifest.description === "string" ? manifest.description.slice(0, 200) : "",

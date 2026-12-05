@@ -57,6 +57,11 @@
 | 两边都有、内容不同、GitHub 仍等于上次发布的版本 | 待发布（本地动了） |
 | 两边都有、内容不同、GitHub 自上次发布后变过 | **冲突**，跳过 |
 | 只有 GitHub 有 | 仅记录，**不动本地** |
+| 文件在 `pluginSettleSeconds`（默认 120 秒）内刚被改过 | **等待稳定**，本轮不发 |
+
+最后一条是为了防止两种失控：编辑器里存了一半的文件被自动推上去，以及某个正在运行的
+进程反复改写自己的文件导致每一轮都产生提交（本机的 `dsh-gamebot-plugin` 就会这样）。
+显式点名 `plugins_sync_push names=["x"]` 可以跳过这个等待。
 
 冲突要覆盖得显式传 `force`。
 
@@ -118,6 +123,7 @@ dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
       intervalMinutes: 30
       plugins: true
       skills: false
+    pluginSettleSeconds: 120
     cacheDir: ~/.dsh/skills-sync
 ```
 
@@ -128,6 +134,7 @@ dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
 | `pluginRepoUrl` / `pluginBranch` | 插件仓库与分支（缺省回落到 `repoUrl`） |
 | `pluginRoots` | 搜索本地插件项目的目录 |
 | `pluginPaths` | 额外的单个插件目录（可指向插件本身，也可指向一层容器目录） |
+| `pluginSettleSeconds` | 文件改动后多久才允许自动发布，默认 120 |
 | `autoSync.*` | 后台定时发布 |
 | `cacheDir` | 工作克隆与基线，默认 `$DSH_HOME/skills-sync`（两套克隆分开放） |
 
@@ -139,7 +146,7 @@ patch 文件确实存在。这是 DSH 能安装一个目录的唯一可靠信号
 
 ```bash
 node test/sync.test.mjs         # 23 项：技能双向（首次推送/幂等/拉取/冲突/误删恢复）
-node test/plugin-sync.test.mjs  # 18 项：插件单向（识别/凭证过滤/首次发布/冲突/仅远端）
+node test/plugin-sync.test.mjs  # 21 项：插件单向（识别/凭证过滤/首次发布/冲突/仅远端/等待稳定）
 node test/live-status.mjs       # 对真实技能仓库跑一次只读 status
 node test/live-plugins.mjs      # 对真实插件仓库跑一次只读 status
 ```

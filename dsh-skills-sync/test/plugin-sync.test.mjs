@@ -81,6 +81,10 @@ const config = pluginConfigOf(
     pluginBranch: "main",
     pluginCacheDir: cacheDir,
     pluginRoots: [sourceRoot],
+    // The settle window exists to protect unattended runs from publishing a
+    // half-written file. A test writes its fixtures milliseconds ago, so it is
+    // disabled here and exercised separately below.
+    pluginSettleSeconds: 0,
   }),
 );
 
@@ -208,6 +212,7 @@ const freshConfig = pluginConfigOf(
     pluginBranch: "main",
     pluginCacheDir: freshCache,
     pluginRoots: [sourceRoot],
+    pluginSettleSeconds: 0,
   }),
 );
 
@@ -221,6 +226,41 @@ check("no baseline plus a differing GitHub copy is a push, not a conflict", () =
 const freshPush = await pluginPush({ config: freshConfig, names: ["real-plugin"], force: false });
 check("it publishes without needing force", () => {
   assert.deepEqual(freshPush.pushed, ["real-plugin"]);
+});
+
+console.log("a project still being written");
+
+// The settle guard is what keeps an unattended timer from publishing a file
+// that was saved a second ago, and from looping forever on a project another
+// process keeps rewriting.
+const settleConfig = pluginConfigOf(
+  normalizeConfig({
+    pluginRepoUrl: remote,
+    pluginBranch: "main",
+    pluginCacheDir: join(root, "cache-settle"),
+    pluginRoots: [sourceRoot],
+    pluginSettleSeconds: 600,
+  }),
+);
+mkdirSync(join(root, "cache-settle"), { recursive: true });
+writePlugin(sourceRoot, "just-written");
+
+const settleStatus = await pluginStatus({ config: settleConfig });
+check("a freshly written project waits instead of publishing", () => {
+  const row = settleStatus.plugins.find((entry) => entry.name === "just-written");
+  assert.equal(row.action, "settling");
+  assert.equal(settleStatus.counts.push, 0);
+});
+
+const settlePush = await pluginPush({ config: settleConfig, names: [], force: false });
+check("an unattended run publishes nothing while it is settling", () => {
+  assert.deepEqual(settlePush.pushed, []);
+  assert.match(settlePush.report, /still being written|changed moments ago/i);
+});
+
+const namedPush = await pluginPush({ config: settleConfig, names: ["just-written"], force: false });
+check("naming it explicitly overrides the settle guard", () => {
+  assert.deepEqual(namedPush.pushed, ["just-written"]);
 });
 
 console.log("bad input");
