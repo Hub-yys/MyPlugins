@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Skills sync",
+    "description": "Two-way sync between the local DSH user skills and a GitHub repository. Use skills_sync_status to compare both sides, skills_sync_push to send local skills to GitHub, skills_sync_pull to bring skills that this machine does not have, and skills_sync_doctor when a run fails. Everything happens through your own git, so credentials, proxies and mirrors behave as they do in a terminal. Nothing in the repository is ever deleted by a push, and a skill changed on both sides is reported instead of overwritten."
+  }
+}

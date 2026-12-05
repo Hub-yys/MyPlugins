@@ -1,0 +1,30 @@
+# dsh-skills-sync — bundle patch layer.
+#
+# One host row. It registers three agent tools (skills_sync_status,
+# skills_sync_push, skills_sync_pull) and owns no service of its own.
+#
+# The config below is the checked-in default for this machine; override any
+# field from the profile's own patch layer when the repository or the local
+# skill roots change:
+#
+#   - id: skills-sync
+#     config:
+#       repoUrl: https://github.com/<you>/MySkills.git
+#       localRoots:
+#         - ~/.dsh/skills
+#
+- insert:
+    - id: skills-sync
+      name: dsh-skills-sync
+      config:
+        # Skill repository. Any clone URL git can push to works. The mirror form
+        # below is used because a direct github.com connection is unreliable on
+        # this machine; swap in the plain URL if yours is not.
+        repoUrl: https://gh-proxy.com/https://github.com/Hub-yys/MySkills.git
+        branch: main
+        # Where local skills live, in priority order. The first entry receives
+        # pulled skills.
+        localRoots:
+          - ~/.dsh/skills
+        # Working clone + sync baseline. Defaults to $DSH_HOME/skills-sync.
+        cacheDir: ~/.dsh/skills-sync

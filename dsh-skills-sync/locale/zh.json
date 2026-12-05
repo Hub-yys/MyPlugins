@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "技能同步 (Skills sync)",
+    "description": "把本地 DSH 用户技能与 GitHub 技能仓库做双向同步。用 skills_sync_status 比对两边，skills_sync_push 把本地技能推上 GitHub，skills_sync_pull 把本机没有的技能拉下来，同步失败时用 skills_sync_doctor 排查。全程走你自己的 git，凭据、代理与镜像的行为跟终端里完全一致。push 不会删除仓库里的任何技能；两边都改过的技能只会被报告，不会被覆盖。"
+  }
+}
