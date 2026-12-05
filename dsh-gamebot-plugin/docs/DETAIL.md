@@ -54,8 +54,30 @@
 | `human` | `casual` / `fast` / `careful` |
 | `maxActions` | 单次会话的动作硬上限 |
 
-`python` 和 `cwd` 留空时使用插件的默认值。**第一次使用前**请确认 `cwd` 指向
-`gamebot` 所在目录，否则工具会报"找不到 `gamebot` 模块"。
+**`python` 必须显式填绝对路径。** 这台机器（以及很多装过 Microsoft Store 版 Python 的机器）
+上 `python` 指向一个 0 字节存根，调用即 ENOENT；`py` 能跑但通常没有 numpy 和 Pillow。
+插件会按 `python` → `py` → `python3` 顺序探测，并且**用真实能力**判定（尝试
+`import numpy, PIL, gamebot`），失败时把每个候选的拒绝原因写进错误信息。
+
+如果你看到 `no Python interpreter can run the gamebot bridge`，把 `python` 指向一个装好了
+numpy + Pillow 的解释器即可。DeepSeek Harness 自带的那个是可靠的：
+
+```
+C:\Users\<你>\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe
+```
+
+`cwd` 指向 gamebot 包的**父目录**，即包含 `gamebot/` 文件夹的那一层。
+
+## 稳定性
+
+这个插件跑在 Harness 的宿主进程里，所以任何未捕获的异常都会带走**所有会话**，而不是
+一个工具调用。0.1.1 修过一次这样的事故（启动子进程失败导致宿主退出），现在的约束是：
+
+- 子进程一定有 `'error'` 监听器；
+- 每个工具体都被 `guarded()` 包住，同步异常也转成 rejection；
+- 可选字段用"省略"而不是 `undefined` 表达（Host 要求返回值为无损 JSON）。
+
+回归用 `node tools/contract-check.mjs`，不需要桌面也不需要游戏。
 
 ## 接入一个新游戏
 

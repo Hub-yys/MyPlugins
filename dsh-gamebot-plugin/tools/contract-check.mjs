@@ -15,7 +15,7 @@
  * Run: node tools/contract-check.mjs
  */
 
-import { assert } from 'node:assert'
+import assert from 'node:assert'
 
 const SCHEMA_TYPES = ['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']
 const CONSTRAINT = new Set(['type', 'oneOf', 'properties', 'required',
