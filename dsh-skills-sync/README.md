@@ -1,59 +1,102 @@
 # dsh-skills-sync
 
-把本地 DeepSeek Harness **用户技能**（`~/.dsh/skills/<skill>/SKILL.md`）和一个 GitHub
-技能仓库做**双向同步**的 DSH 插件。
+把本机和一个 GitHub 仓库对齐的 DSH 插件。它管两件不同的事，方向刻意不同：
 
-它解决两个方向的问题：
-
-- **推** —— 本地新写/改过的技能上传到 GitHub 的 `MySkills` 仓库（默认目标）
-- **拉** —— GitHub 上有、本机没有的技能，检查出来后同步到本地
+| 半边 | 方向 | 默认仓库 |
+|---|---|---|
+| **技能** | 双向：推 + 拉 | `MySkills` |
+| **插件** | **单向：只推，绝不拉** | `MyPlugins` |
 
 全程调用你自己的 `git`，所以凭据、代理、镜像（比如 `gh-proxy.com`）的行为和你终端里
-完全一致，插件不内置任何网络栈，也不保存 token。
+完全一致 —— 插件不内置网络栈，也不保存任何 token。
 
-## 四个工具
+## 六个工具
 
-| 工具 | 作用 | 是否写入 |
+### 技能（双向）
+
+| 工具 | 作用 | 写什么 |
 |---|---|---|
-| `skills_sync_status` | 逐技能比对本地与 GitHub：已同步 / 待推送 / 待拉取 / 两边都改过 | 只读 |
-| `skills_sync_push` | 本地技能 → GitHub，自动提交 | 写远端仓库 |
-| `skills_sync_pull` | GitHub 技能 → 本地第一个技能目录 | 写本地磁盘 |
-| `skills_sync_doctor` | 诊断：git 是否可用、仓库/分支、缓存克隆与本地目录是否存在 | 只读 |
+| `skills_sync_status` | 逐技能比对：已同步 / 待推送 / 待拉取 / 两边都改过 | 只读 |
+| `skills_sync_push` | 本地技能 → GitHub | 远端仓库 |
+| `skills_sync_pull` | GitHub 技能 → 本地第一个技能目录 | 本地磁盘 |
 
-### 判定规则
+### 插件（单向）
 
-每个技能目录整体算一个指纹（目录内所有文件的路径 + 内容，忽略 `__pycache__`、
-`node_modules`、`.git`、`.venv` 等）。两侧内容一致即“已同步”，否则按上次同步基线判断：
+| 工具 | 作用 | 写什么 |
+|---|---|---|
+| `plugins_sync_status` | 逐插件比对：待发布 / 已同步 / 冲突 / 仅远端存在 | 只读 |
+| `plugins_sync_push` | 本地插件项目 → MyPlugins | 远端仓库 |
+| `skills_sync_doctor` | 两边一起诊断 | 只读 |
+
+**插件的单向性是硬约束**：`plugins_sync_push` 里没有任何把文件写到本地插件目录的代码
+路径。远端的插件本机没有，会被列出来但**不会**被拉下来 —— 否则你删掉的项目会被定时器
+悄悄塞回来。
+
+## 判定规则
+
+### 技能：目录整体当指纹
+
+每个技能目录算一个指纹（目录内所有文件的路径 + 内容，忽略 `__pycache__`、
+`node_modules`、`.git`、`.venv`）。两侧一致即“已同步”，否则按上次同步基线判断：
 
 | 情况 | 判定 |
 |---|---|
 | 只有本地有 | 待推送 |
 | 只有 GitHub 有（或本地删掉了） | 待拉取 |
 | 两边都有、内容不同、只有一边动过 | 自动判定为那一侧的动作 |
-| 两边都动过，或本机从没同步过这一对 | **冲突**，不自动覆盖 |
+| 两边都动过 | **冲突**，不自动覆盖 |
 
-冲突默认跳过并被报告；确实要一方覆盖时显式传 `force`：`push force=true` 让本地赢，
-`pull force=true` 让 GitHub 赢。
+### 插件：本地是源
 
-### 安全边界
+单向发布时本地就是权威，所以“没发布过”不等于“冲突”：
 
-- `push` 永不删除仓库里的技能；它只新增/覆盖被选中的目录并提交。
-- `pull` 整体替换本地目标目录（而不是合并），避免残留文件让下次比对变成假冲突。
-- `skills_sync_status` 不写任何东西，远端克隆跑完即还原到 `origin/<branch>`。
-- 本地技能目录里的 `__pycache__`、虚拟环境、`.git` 不会进仓库。
+| 情况 | 判定 |
+|---|---|
+| 只有本地有 | 待发布 |
+| 两边都有、内容不同、**从没从本机发布过** | 待发布（首次发布） |
+| 两边都有、内容不同、GitHub 仍等于上次发布的版本 | 待发布（本地动了） |
+| 两边都有、内容不同、GitHub 自上次发布后变过 | **冲突**，跳过 |
+| 只有 GitHub 有 | 仅记录，**不动本地** |
+
+冲突要覆盖得显式传 `force`。
+
+## 安全边界
+
+- **两边都不会删除远端内容**。本地删掉的插件会留在仓库里，要移除得去 GitHub 上删。
+- **凭证类文件永不发布**：`.env`、`.npmrc`、`.netrc`、`*.pem`、`*.key` 等即便作者忘了
+  `.gitignore` 也不会进仓库，且会在 `plugins_sync_status` 里点名报告，不会静默丢弃。
+- `status` 不写任何东西；远端克隆跑完即还原到 `origin/<branch>`。
+- `pull` 整体替换本地目标目录（而非合并），避免残留文件让下次比对变成假冲突。
+- 技能目录里的 `__pycache__`、虚拟环境、`.git` 不会进仓库。
+
+## 自动同步
+
+`autoSync.enabled: true` 时启动一个后台定时器，默认 **30 分钟**一次：
+
+```yaml
+autoSync:
+  enabled: true
+  intervalMinutes: 30
+  plugins: true    # 自动发布插件（默认开）
+  skills: false    # 自动推送技能（默认关，拉取永不自动）
+```
+
+它**只推不拉**，且从不用 `force`：定时器不应当在你没看着的时候覆盖别人的提交，也不应当
+把你编辑器里刚改的东西回退掉。失败只写一行日志，不打断任何东西。首次触发等满一个间隔，
+不会在插件激活时发网络请求。
 
 ## 安装
 
 ```bash
 # 在 DSH 的 Plugins 页面把本目录作为本地插件添加，或：
-dsh plugin add "D:\DeepSeek Work\dsh-skills-sync"
+dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
 ```
 
-安装后新开一个会话即可用；已在运行的会话可能需要重启才会列出新工具。
+安装后新开一个会话即可用。
 
 ## 配置
 
-默认值写在 `cordis.patch.yml` 的这一行里，按需改：
+默认值在 `cordis.patch.yml` 的这一行里：
 
 ```yaml
 - id: skills-sync
@@ -63,30 +106,48 @@ dsh plugin add "D:\DeepSeek Work\dsh-skills-sync"
     branch: main
     localRoots:
       - ~/.dsh/skills
+    pluginRepoUrl: https://gh-proxy.com/https://github.com/Hub-yys/MyPlugins.git
+    pluginBranch: main
+    pluginRoots:
+      - D:\DeepSeek Work
+      - D:\DeepSeek Work\MyPlugins
+    pluginPaths:
+      - D:\DeepSeek Work\dsh-gamebot-plugin
+    autoSync:
+      enabled: true
+      intervalMinutes: 30
+      plugins: true
+      skills: false
     cacheDir: ~/.dsh/skills-sync
 ```
 
 | 字段 | 含义 |
 |---|---|
-| `repoUrl` | 技能仓库地址，任何 git 能推的地址都行（含镜像/代理形式） |
-| `branch` | 分支，默认 `main` |
-| `localRoots` | 本地技能目录，按优先级排列；**第一个**是 pull 的落地目录 |
-| `cacheDir` | 工作克隆与同步基线的位置，默认 `$DSH_HOME/skills-sync` |
-| `commitMessage` | 提交信息模板，支持 `{summary}`（技能名列表）与 `{date}` |
+| `repoUrl` / `branch` | 技能仓库与分支 |
+| `localRoots` | 本地技能目录，按优先级；**第一个**是 pull 的落地目录 |
+| `pluginRepoUrl` / `pluginBranch` | 插件仓库与分支（缺省回落到 `repoUrl`） |
+| `pluginRoots` | 搜索本地插件项目的目录 |
+| `pluginPaths` | 额外的单个插件目录（可指向插件本身，也可指向一层容器目录） |
+| `autoSync.*` | 后台定时发布 |
+| `cacheDir` | 工作克隆与基线，默认 `$DSH_HOME/skills-sync`（两套克隆分开放） |
 
-`cacheDir/repo` 是仓库克隆（纯缓存，每次跑都会重置到 `origin/<branch>`）；
-`cacheDir/state.json` 记录上次同步基线，冲突判定依赖它。
+**什么算“插件项目”**：目录下的 `package.json` 声明了 `dsh.bundle.patch`，且它指向的
+patch 文件确实存在。这是 DSH 能安装一个目录的唯一可靠信号 —— 别的目录（技能、草稿、
+普通 npm 包）一律不会被误传。
 
 ## 自测
 
 ```bash
-node test/sync.test.mjs     # 23 项：空仓库首次推送、幂等、拉取、冲突、误删恢复
-node test/live-status.mjs   # 对真实仓库跑一次只读 status
+node test/sync.test.mjs         # 23 项：技能双向（首次推送/幂等/拉取/冲突/误删恢复）
+node test/plugin-sync.test.mjs  # 18 项：插件单向（识别/凭证过滤/首次发布/冲突/仅远端）
+node test/live-status.mjs       # 对真实技能仓库跑一次只读 status
+node test/live-plugins.mjs      # 对真实插件仓库跑一次只读 status
 ```
 
 ## 已知边界
 
 - 技能在本地技能目录**下一层**（`<root>/<skill>/SKILL.md`），仓库根目录是同样的布局；
   更深层的分组目录不会被当成技能。
-- 拉下来的技能要新会话才会出现在技能目录里。
-- 只同步技能，不同步仓库根目录的 README 等其它文件。
+- 拉下来的技能要**新会话**才会出现在技能目录列表里。
+- 只同步技能/插件本身，不同步仓库根目录的 README 等其它文件。
+- 自动定时器随插件卸载/重载重置，不做持久化调度。

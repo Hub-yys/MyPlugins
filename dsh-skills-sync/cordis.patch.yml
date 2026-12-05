@@ -1,30 +1,51 @@
 # dsh-skills-sync — bundle patch layer.
 #
-# One host row. It registers three agent tools (skills_sync_status,
-# skills_sync_push, skills_sync_pull) and owns no service of its own.
+# Two independent halves that share one plugin:
 #
-# The config below is the checked-in default for this machine; override any
-# field from the profile's own patch layer when the repository or the local
-# skill roots change:
+#   skills  — two-way sync between ~/.dsh/skills and a skills repository
+#   plugins — ONE-WAY publishing of local plugin projects to MyPlugins
+#
+# Override any field from the profile's own patch layer:
 #
 #   - id: skills-sync
 #     config:
 #       repoUrl: https://github.com/<you>/MySkills.git
-#       localRoots:
-#         - ~/.dsh/skills
 #
 - insert:
     - id: skills-sync
       name: dsh-skills-sync
       config:
-        # Skill repository. Any clone URL git can push to works. The mirror form
-        # below is used because a direct github.com connection is unreliable on
-        # this machine; swap in the plain URL if yours is not.
+        # ---- skills (two-way) ----
+        # Any clone URL git can push to works. The mirror form is used because a
+        # direct github.com connection is unreliable on this machine.
         repoUrl: https://gh-proxy.com/https://github.com/Hub-yys/MySkills.git
         branch: main
         # Where local skills live, in priority order. The first entry receives
         # pulled skills.
         localRoots:
           - ~/.dsh/skills
-        # Working clone + sync baseline. Defaults to $DSH_HOME/skills-sync.
+
+        # ---- plugins (one-way: local → GitHub, never back) ----
+        pluginRepoUrl: https://gh-proxy.com/https://github.com/Hub-yys/MyPlugins.git
+        pluginBranch: main
+        # Directories to search for local plugin projects. A project is any
+        # directory whose package.json declares `dsh.bundle.patch`.
+        pluginRoots:
+          - D:\DeepSeek Work
+          - D:\DeepSeek Work\MyPlugins
+        # Individual plugin directories, for projects living outside the roots
+        # above. Each entry may name a plugin or a folder of plugins.
+        pluginPaths:
+          - D:\DeepSeek Work\dsh-gamebot-plugin
+
+        # -- automatic publishing --
+        # Pushes are the only automatic write. Pulling and forcing stay manual,
+        # because a timer must not revert an edit made in an editor.
+        autoSync:
+          enabled: true
+          intervalMinutes: 30
+          plugins: true
+          skills: false
+
+        # Working clones + sync baselines. Defaults to $DSH_HOME/skills-sync.
         cacheDir: ~/.dsh/skills-sync

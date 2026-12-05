@@ -12,8 +12,14 @@
  * A plain `apply` that never throws keeps a misconfigured row from taking the
  * profile's plugin tree down with it.
  */
-import { normalizeConfig, DEFAULT_REPO_URL } from "./lib/config.js";
+import { normalizeConfig, pluginConfigOf, DEFAULT_REPO_URL } from "./lib/config.js";
 import { diagnose, pull, push, status } from "./lib/sync.js";
+import {
+  pluginAutoSync,
+  pluginDiagnose,
+  pluginPush,
+  pluginStatus,
+} from "./lib/plugin-sync.js";
 
 export const name = "dsh-skills-sync";
 
@@ -25,6 +31,9 @@ export const inject = ["tools"];
 
 const COMMON_NOTE =
   "Skills sync between the local DSH user skill directories and a GitHub repository. Local skills live one directory each (a `SKILL.md` inside); the repository holds the same layout at its root.";
+
+const PLUGIN_NOTE =
+  "One-way plugin publishing: local DSH plugin projects (`package.json` declaring `dsh.bundle.patch`) are uploaded to the MyPlugins repository. Nothing is ever pulled back, and nothing is deleted from the repository.";
 
 function text(value, fallback) {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : fallback;
@@ -178,13 +187,74 @@ const pullDefinition = (getConfig) => ({
 const doctorDefinition = (getConfig) => ({
   name: "skills_sync_doctor",
   description:
-    "Diagnose the skills sync setup: git availability, the configured repository and branch, whether the cache clone and the local skill directories exist, and whether the cache clone has uncommitted leftovers. Use it when a push or pull failed for a reason the report did not explain.",
+    "Diagnose the skills and plugin sync setup: git availability, the configured repositories and branches, whether the cache clones and the local skill and plugin directories exist, and whether the auto-sync timer is running. Use it when a push or pull failed for a reason the report did not explain.",
   parameters: { type: "object", additionalProperties: false, properties: {} },
   output: reportOutput(),
   async execute() {
     try {
-      const { report } = await diagnose({ config: getConfig() });
-      return { ok: true, report };
+      const config = getConfig();
+      const skills = await diagnose({ config });
+      const plugins = pluginDiagnose({ config: pluginConfigOf(config) });
+      return { ok: true, report: `${skills.report}\n\n--- plugins ---\n${plugins.report}` };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+});
+
+/* ── plugin publishing tools ────────────────────────────────────────────── */
+
+const pluginStatusDefinition = (getConfig) => ({
+  name: "plugins_sync_status",
+  description:
+    `${PLUGIN_NOTE} Reports, per local plugin project, whether it is already published, needs publishing, or changed on GitHub since the last push. Plugins that exist on GitHub only are listed but never pulled. Read-only.`,
+  parameters: { type: "object", additionalProperties: false, properties: {} },
+  output: reportOutput(),
+  async execute() {
+    try {
+      const result = await pluginStatus({ config: pluginConfigOf(getConfig()) });
+      return { ok: true, ...result };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+});
+
+const pluginPushDefinition = (getConfig) => ({
+  name: "plugins_sync_push",
+  description:
+    `${PLUGIN_NOTE} Uploads local plugin projects and commits them. Only plugins that are new or changed locally are sent; unchanged and GitHub-only plugins are left alone. A plugin whose GitHub copy moved since the last push is skipped unless force is true.`,
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      names: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Plugin directory names to publish. Omit to publish every plugin that needs it. Names must exist locally.",
+      },
+      force: {
+        type: "boolean",
+        description:
+          "Publish plugins whose GitHub copy changed since the last push, keeping the local version. Defaults to false, which skips and reports them.",
+      },
+      message: {
+        type: "string",
+        description: "Commit message. Defaults to a generated message naming the published plugins.",
+      },
+    },
+  },
+  output: reportOutput(),
+  async execute(args) {
+    try {
+      const result = await pluginPush({
+        config: pluginConfigOf(getConfig()),
+        names: Array.isArray(args?.names) ? args.names.map(String) : [],
+        force: args?.force === true,
+        message: text(args?.message, ""),
+      });
+      return { ok: true, ...result };
     } catch (error) {
       return failure(error);
     }
@@ -201,17 +271,95 @@ export function apply(ctx, config) {
       // fiber; tying it to an effect is what removes the tool on unload.
       if (typeof ctx.effect === "function") ctx.effect(() => dispose, `dsh-skills-sync: ${definition.name}`);
     };
-    for (const make of [statusDefinition, pushDefinition, pullDefinition, doctorDefinition]) {
+    const definitions = [
+      statusDefinition,
+      pushDefinition,
+      pullDefinition,
+      doctorDefinition,
+      pluginStatusDefinition,
+      pluginPushDefinition,
+    ];
+    for (const make of definitions) {
       try {
         register(make(getConfig));
       } catch (error) {
         console.error(`[dsh-skills-sync] cannot register a tool: ${String(error)}`);
       }
     }
+    startAutoSync(ctx, getConfig);
     return undefined;
   } catch (error) {
     console.error(`[dsh-skills-sync] activation failed: ${String(error)}`);
     return undefined;
+  }
+}
+
+/**
+ * Background publishing.
+ *
+ * Only pushes are scheduled. A timer that pulled would revert edits made in an
+ * editor while the user is not looking, and a timer that forced would overwrite
+ * someone else's commit; both are decisions a human has to make.
+ *
+ * The first tick waits one interval: activating a plugin must not start network
+ * work, and a failure here can never hold up the profile.
+ */
+function startAutoSync(ctx, getConfig) {
+  const auto = getConfig().autoSync;
+  if (!auto.enabled) return;
+
+  let stopped = false;
+  let timer = null;
+  let running = false;
+
+  const stop = () => {
+    stopped = true;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void tick();
+    }, auto.intervalMinutes * 60_000);
+    // A pending timer must not keep the process alive on shutdown.
+    if (typeof timer.unref === "function") timer.unref();
+  };
+
+  const tick = async () => {
+    if (stopped || running) return schedule();
+    running = true;
+    try {
+      const config = getConfig();
+      if (auto.plugins) {
+        const result = await pluginAutoSync({ config: pluginConfigOf(config) });
+        if (result !== null) {
+          console.error(`[dsh-skills-sync] auto-published: ${result.pushed.join(", ")} (${result.commit})`);
+        }
+      }
+      if (auto.skills) {
+        // Skills auto-push is opt-in and never pulls, for the same reason.
+        const result = await push({ config, names: [], force: false });
+        if (result.pushed.length > 0) {
+          console.error(`[dsh-skills-sync] auto-pushed skills: ${result.pushed.join(", ")}`);
+        }
+      }
+    } catch (error) {
+      // A failed background sync is a log line, never a crash and never a
+      // user-facing interruption.
+      console.error(`[dsh-skills-sync] auto-sync skipped: ${String(error)}`);
+    } finally {
+      running = false;
+      schedule();
+    }
+  };
+
+  schedule();
+
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => stop, "dsh-skills-sync: auto sync timer");
   }
 }
 

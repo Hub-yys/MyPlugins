@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Skills sync",
-    "description": "Two-way sync between the local DSH user skills and a GitHub repository. Use skills_sync_status to compare both sides, skills_sync_push to send local skills to GitHub, skills_sync_pull to bring skills that this machine does not have, and skills_sync_doctor when a run fails. Everything happens through your own git, so credentials, proxies and mirrors behave as they do in a terminal. Nothing in the repository is ever deleted by a push, and a skill changed on both sides is reported instead of overwritten."
+    "description": "Sync between this machine and two GitHub repositories. Skills are two-way: skills_sync_status compares ~/.dsh/skills against a skills repository, skills_sync_push uploads local skills, skills_sync_pull brings skills this machine does not have. Plugins are one-way: plugins_sync_status and plugins_sync_push publish local DSH plugin projects to the MyPlugins repository and never pull anything back, and nothing is ever deleted from either repository. A skill or plugin changed on both sides is reported rather than overwritten. Everything runs through your own git, so credentials, proxies and mirrors behave as they do in a terminal. An optional background timer publishes plugins on an interval; it only ever pushes. Use skills_sync_doctor when a run fails."
   }
 }

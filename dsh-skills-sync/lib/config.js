@@ -38,6 +38,35 @@ export function normalizeConfig(config, defaults = {}) {
   const localRoots = (Array.isArray(raw.localRoots) ? raw.localRoots : defaults.localRoots ?? ["~/.dsh/skills"])
     .map(expandPath)
     .filter(Boolean);
+
+  // Plugins live in a different repository, so they get their own clone and
+  // their own baseline; sharing either would make the two halves fight.
+  const pluginRepoUrl = String(
+    raw.pluginRepoUrl ?? defaults.pluginRepoUrl ?? raw.repoUrl ?? DEFAULT_REPO_URL,
+  ).trim();
+  const pluginCacheDir = expandPath(
+    raw.pluginCacheDir ?? defaults.pluginCacheDir ?? join(cacheDir, "plugins-repo"),
+  );
+  const pluginRoots = (
+    Array.isArray(raw.pluginRoots) ? raw.pluginRoots : defaults.pluginRoots ?? []
+  )
+    .map(expandPath)
+    .filter(Boolean);
+  const pluginPaths = (Array.isArray(raw.pluginPaths) ? raw.pluginPaths : defaults.pluginPaths ?? [])
+    .map(expandPath)
+    .filter(Boolean);
+
+  const autoRaw = raw.autoSync ?? defaults.autoSync ?? {};
+  const interval = Number(autoRaw.intervalMinutes ?? autoRaw.interval ?? 30);
+  const autoSync = {
+    enabled: autoRaw.enabled === true,
+    intervalMinutes: Number.isFinite(interval) && interval >= 1 ? Math.round(interval) : 30,
+    // Pushing is the only automatic write. Pulling on a timer would undo
+    // deliberate local edits while the user is not looking.
+    plugins: autoRaw.plugins !== false,
+    skills: autoRaw.skills === true,
+  };
+
   return {
     repoUrl: String(raw.repoUrl ?? defaults.repoUrl ?? DEFAULT_REPO_URL).trim(),
     branch: String(raw.branch ?? defaults.branch ?? "main").trim() || "main",
@@ -46,6 +75,35 @@ export function normalizeConfig(config, defaults = {}) {
     repoDir: join(cacheDir, "repo"),
     statePath: join(cacheDir, "state.json"),
     messageTemplate: String(raw.commitMessage ?? defaults.commitMessage ?? "Sync skills: {summary}").trim(),
+
+    pluginRepoUrl,
+    pluginBranch: String(raw.pluginBranch ?? defaults.pluginBranch ?? raw.branch ?? "main").trim() || "main",
+    pluginRoots,
+    pluginPaths,
+    pluginCacheDir,
+    pluginRepoDir: join(pluginCacheDir, "repo"),
+    pluginStatePath: join(pluginCacheDir, "state.json"),
+    pluginMessageTemplate: String(
+      raw.pluginCommitMessage ?? defaults.pluginCommitMessage ?? "Publish plugins: {summary}",
+    ).trim(),
+
+    autoSync,
+  };
+}
+
+/**
+ * The plugin half reuses the skills clone helpers, so it needs the same field
+ * names. This projection keeps `prepareClone` and `commitAndPush` call sites
+ * readable without duplicating every field in the config shape.
+ */
+export function pluginConfigOf(config) {
+  return {
+    ...config,
+    repoUrl: config.pluginRepoUrl,
+    branch: config.pluginBranch,
+    repoDir: config.pluginRepoDir,
+    statePath: config.pluginStatePath,
+    messageTemplate: config.pluginMessageTemplate,
   };
 }
 

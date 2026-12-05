@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GameBot",
+    "description": "Drive a real game window from the agent: screenshot observations, colour-keyed target detection, and human-like mouse and keyboard input. Input is simulated with a Fitts-law motion model, reaction delays and deliberate human noise, so playtests surface the same dead controls and confusing UI a person would hit. Dry-run is on until you turn it off.",
+    "detail": "docs/DETAIL.md"
+  }
+}

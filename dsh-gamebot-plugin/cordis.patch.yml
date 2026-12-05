@@ -1,0 +1,9 @@
+- insert:
+    - id: gamebot
+      name: '@local/dsh-gamebot'
+      config:
+        python: 'C:\Users\86176\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe'
+        cwd: 'D:\DeepSeek Work\gamebot'
+        dryRun: true
+        human: casual
+        maxActions: 2000
