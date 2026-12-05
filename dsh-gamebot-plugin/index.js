@@ -424,11 +424,15 @@ export function apply(ctx, config) {
       return {
         stepsRun: res.steps_run,
         actionsTotal: res.actions_total,
-        log: res.log.map((entry) => ({
-          step: entry.step,
-          action: entry.error ?? String(entry.action?.action ?? entry.action ?? 'unknown'),
-          changedPercent: entry.changed_pct ?? undefined,
-        })),
+        log: res.log.map((entry) => {
+          const row = {
+            step: entry.step,
+            action: entry.error ?? String(entry.action?.action ?? entry.action ?? 'unknown'),
+          }
+          // same rule as above: omit rather than emit `undefined`
+          if (typeof entry.changed_pct === 'number') row.changedPercent = entry.changed_pct
+          return row
+        }),
       }
     }),
   })
