@@ -57,7 +57,7 @@
 | 两边都有、内容不同、GitHub 仍等于上次发布的版本 | 待发布（本地动了） |
 | 两边都有、内容不同、GitHub 自上次发布后变过 | **冲突**，跳过 |
 | 只有 GitHub 有 | 仅记录，**不动本地** |
-| 文件在 `pluginSettleSeconds`（默认 120 秒）内刚被改过 | **等待稳定**，本轮不发 |
+| 文件在 `pluginSettleSeconds`（默认 30 秒）内刚被改过 | **等待稳定**，本轮不发 |
 
 最后一条是为了防止两种失控：编辑器里存了一半的文件被自动推上去，以及某个正在运行的
 进程反复改写自己的文件导致每一轮都产生提交（本机的 `dsh-gamebot-plugin` 就会这样）。
@@ -91,9 +91,9 @@ autoSync:
 它**只推不拉**，且从不用 `force`：不会在你没看着的时候覆盖别人的提交，也不会把你关掉
 会话期间做的改动回退掉。失败只写一行日志，不打断任何东西。
 
-> **注意启动同步的时机。** 启动时刚改过的文件多半还在 `pluginSettleSeconds` 窗口内，
-> 这类项目会被跳过并在 status 里标为"等待稳定"。想让它们立即发布，显式调用
-> `plugins_sync_push names=["x"]` 会跳过等待。
+> **注意启动同步的时机。** 启动时刚改过的文件若还在 `pluginSettleSeconds` 窗口内会被跳过，
+> 并在 status 里标为"等待稳定"；由于启动同步每次进程只跑一次，这类项目要等到下次启动。
+> 想让它们立即发布，显式调用 `plugins_sync_push names=["x"]` 会跳过等待。
 ## 安装
 
 ```bash
@@ -127,7 +127,7 @@ dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
       plugins: true
       skills: false
       startupDelaySeconds: 20
-    pluginSettleSeconds: 120
+    pluginSettleSeconds: 30
     cacheDir: ~/.dsh/skills-sync
 ```
 
@@ -138,7 +138,7 @@ dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
 | `pluginRepoUrl` / `pluginBranch` | 插件仓库与分支（缺省回落到 `repoUrl`） |
 | `pluginRoots` | 搜索本地插件项目的目录 |
 | `pluginPaths` | 额外的单个插件目录（可指向插件本身，也可指向一层容器目录） |
-| `pluginSettleSeconds` | 文件改动后多久才允许自动发布，默认 120 |
+| `pluginSettleSeconds` | 文件改动后多久才允许自动发布，默认 30 |
 | `autoSync.enabled` | 是否在每次启动时同步一次，默认 `true` |
 | `autoSync.startupDelaySeconds` | 启动后延迟多久执行，默认 20 |
 | `cacheDir` | 工作克隆与基线，默认 `$DSH_HOME/skills-sync`（两套克隆分开放） |
