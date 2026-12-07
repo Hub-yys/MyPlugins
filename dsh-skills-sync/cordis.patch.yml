@@ -39,18 +39,24 @@
           - D:\DeepSeek Work\dsh-gamebot-plugin
 
         # -- automatic publishing --
-        # Pushes are the only automatic write. Pulling and forcing stay manual,
-        # because a timer must not revert an edit made in an editor.
+        # One run per DSH startup, then nothing until the next start. There is
+        # no repeating timer: the repository only moves when something is
+        # edited, and a background poll would keep working for no reason.
+        # Pushes are the only automatic write; pulling and forcing stay manual.
         autoSync:
           enabled: true
-          intervalMinutes: 30
           plugins: true
           skills: false
+          # Delay before the startup run, so it never competes with the window
+          # still painting. Seconds.
+          startupDelaySeconds: 20
 
         # A project whose files changed more recently than this is not published
-        # automatically: it is probably still being written. Naming it in
-        # plugins_sync_push skips the wait.
-        pluginSettleSeconds: 120
+        # automatically: it is probably still being written. Kept short because
+        # the startup sync runs once — a project skipped here waits for the next
+        # start, so a long window would silently drop most startup syncs.
+        # Naming a project in plugins_sync_push always skips the wait.
+        pluginSettleSeconds: 30
 
         # Working clones + sync baselines. Defaults to $DSH_HOME/skills-sync.
         cacheDir: ~/.dsh/skills-sync

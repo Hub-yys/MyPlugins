@@ -12,6 +12,16 @@ import { dirname } from "node:path";
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**
+ * Failures worth a second attempt.
+ *
+ * A GitHub mirror answers `429 Too Many Requests` when several syncs run close
+ * together, and 5xx / dropped connections come and go. Both clear on their own
+ * within seconds; an auth or not-found failure does not, so retrying those
+ * would only delay the report.
+ */
+const RETRYABLE = /429|too many requests|502|503|504|connection (reset|timed out)|could not resolve host|server closed abruptly/i;
+
+/**
  * Run git and never throw. Every caller needs the exit code and both streams to
  * report a failure the user can act on, so a rejection here would only cost us
  * that detail.
@@ -92,6 +102,23 @@ export async function hasRef(dir, ref) {
  *
  * @returns {Promise<{ branch: string, empty: boolean, notes: string[] }>}
  */
+/**
+ * Fetch with one backoff retry for failures that are worth retrying.
+ *
+ * A GitHub mirror answers `429 Too Many Requests` when several syncs run close
+ * together, and that clears on its own within seconds. The startup sync is a
+ * single shot, so without this a rate limit would silently cost the whole run.
+ */
+async function fetchWithRetry(cwd, branch, attempts = 3) {
+  let last = await git(["fetch", "--prune", "origin", branch], { cwd });
+  for (let attempt = 1; attempt < attempts && last.code !== 0; attempt += 1) {
+    if (!RETRYABLE.test(`${last.stderr}${last.stdout}`)) break;
+    await new Promise((resolve) => setTimeout(resolve, attempt * 5_000));
+    last = await git(["fetch", "--prune", "origin", branch], { cwd });
+  }
+  return last;
+}
+
 export async function prepareClone({ cacheDir, repoUrl, branch }) {
   const notes = [];
   if (!(await isRepo(cacheDir))) {
@@ -102,7 +129,16 @@ export async function prepareClone({ cacheDir, repoUrl, branch }) {
       notes.push("removed an incomplete cache directory");
     }
     mkdirSync(dirname(cacheDir), { recursive: true });
-    const clone = await git(["clone", "--no-tags", repoUrl, cacheDir], { timeoutMs: DEFAULT_TIMEOUT_MS });
+    // A first clone hits the same mirrors as a fetch, so it needs the same
+    // backoff: one 429 here otherwise costs the whole run, and the startup sync
+    // has no second chance.
+    let clone = await git(["clone", "--no-tags", repoUrl, cacheDir], { timeoutMs: DEFAULT_TIMEOUT_MS });
+    for (let attempt = 1; attempt < 3 && clone.code !== 0; attempt += 1) {
+      if (!RETRYABLE.test(`${clone.stderr}${clone.stdout}`)) break;
+      rmSync(cacheDir, { recursive: true, force: true });
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5_000));
+      clone = await git(["clone", "--no-tags", repoUrl, cacheDir], { timeoutMs: DEFAULT_TIMEOUT_MS });
+    }
     if (clone.code !== 0) {
       rmSync(cacheDir, { recursive: true, force: true });
       const detail = (clone.stderr || clone.stdout).trim().split("\n").slice(0, 6).join("\n");
@@ -119,7 +155,7 @@ export async function prepareClone({ cacheDir, repoUrl, branch }) {
     }
   }
 
-  const fetch = await git(["fetch", "--prune", "origin", branch], { cwd: cacheDir });
+  const fetch = await fetchWithRetry(cacheDir, branch);
   if (fetch.code !== 0) {
     const detail = (fetch.stderr || fetch.stdout).trim().split("\n").slice(0, 6).join("\n");
     const remoteEmpty = /couldn't find remote ref|no such remote ref|does not appear to be a git repository/i.test(detail);

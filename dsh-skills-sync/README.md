@@ -76,20 +76,24 @@
 
 ## 自动同步
 
-`autoSync.enabled: true` 时启动一个后台定时器，默认 **30 分钟**一次：
+`autoSync.enabled: true` 时，**每次 DSH 启动后执行一次**，然后不再做任何事：
 
 ```yaml
 autoSync:
-  enabled: true
-  intervalMinutes: 30
-  plugins: true    # 自动发布插件（默认开）
-  skills: false    # 自动推送技能（默认关，拉取永不自动）
+  enabled: true           # 每次 DSH 启动同步一次
+  plugins: true           # 启动时自动发布插件
+  skills: false           # 启动时自动推送技能（默认关，拉取永不自动）
+  startupDelaySeconds: 20 # 启动后延迟多久执行，避免和窗口绘制抢资源
 ```
 
-它**只推不拉**，且从不用 `force`：定时器不应当在你没看着的时候覆盖别人的提交，也不应当
-把你编辑器里刚改的东西回退掉。失败只写一行日志，不打断任何东西。首次触发等满一个间隔，
-不会在插件激活时发网络请求。
+没有循环定时器。仓库只在你改动东西时才会变，后台轮询只会白白干活。
 
+它**只推不拉**，且从不用 `force`：不会在你没看着的时候覆盖别人的提交，也不会把你关掉
+会话期间做的改动回退掉。失败只写一行日志，不打断任何东西。
+
+> **注意启动同步的时机。** 启动时刚改过的文件多半还在 `pluginSettleSeconds` 窗口内，
+> 这类项目会被跳过并在 status 里标为"等待稳定"。想让它们立即发布，显式调用
+> `plugins_sync_push names=["x"]` 会跳过等待。
 ## 安装
 
 ```bash
@@ -120,9 +124,9 @@ dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
       - D:\DeepSeek Work\dsh-gamebot-plugin
     autoSync:
       enabled: true
-      intervalMinutes: 30
       plugins: true
       skills: false
+      startupDelaySeconds: 20
     pluginSettleSeconds: 120
     cacheDir: ~/.dsh/skills-sync
 ```
@@ -135,8 +139,15 @@ dsh plugin add "D:\DeepSeek Work\MyPlugins\dsh-skills-sync"
 | `pluginRoots` | 搜索本地插件项目的目录 |
 | `pluginPaths` | 额外的单个插件目录（可指向插件本身，也可指向一层容器目录） |
 | `pluginSettleSeconds` | 文件改动后多久才允许自动发布，默认 120 |
-| `autoSync.*` | 后台定时发布 |
+| `autoSync.enabled` | 是否在每次启动时同步一次，默认 `true` |
+| `autoSync.startupDelaySeconds` | 启动后延迟多久执行，默认 20 |
 | `cacheDir` | 工作克隆与基线，默认 `$DSH_HOME/skills-sync`（两套克隆分开放） |
+
+### 并发安全
+
+启动同步与手动 `plugins_sync_push` 共用同一个工作克隆，因此两者串行执行。否则一个在
+`git fetch` 时另一个正把克隆重置到 `origin/<branch>`，会丢提交或推送失败。这条有测试
+覆盖（`concurrent callers`），并且确认过去掉锁该测试确实会失败。
 
 **什么算“插件项目”**：目录下的 `package.json` 声明了 `dsh.bundle.patch`，且它指向的
 patch 文件确实存在。这是 DSH 能安装一个目录的唯一可靠信号 —— 别的目录（技能、草稿、

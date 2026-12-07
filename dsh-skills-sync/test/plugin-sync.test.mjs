@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { normalizeConfig, pluginConfigOf } from "../lib/config.js";
-import { pluginPush, pluginStatus } from "../lib/plugin-sync.js";
+import { pluginAutoSync, pluginPush, pluginStatus } from "../lib/plugin-sync.js";
 import { isPluginProject, scanPluginRoot } from "../lib/plugins.js";
 
 const root = mkdtempSync(join(tmpdir(), "plugin-sync-test-"));
@@ -261,6 +261,60 @@ check("an unattended run publishes nothing while it is settling", () => {
 const namedPush = await pluginPush({ config: settleConfig, names: ["just-written"], force: false });
 check("naming it explicitly overrides the settle guard", () => {
   assert.deepEqual(namedPush.pushed, ["just-written"]);
+});
+
+console.log("concurrent callers");
+
+// A startup sync and a manual push can land in the same tick. They share one
+// working clone, so without a lock both reset it to origin/main underneath each
+// other and one of them loses its commit.
+writePlugin(sourceRoot, "parallel-a");
+writePlugin(sourceRoot, "parallel-b");
+
+const concurrent = await Promise.all([
+  pluginPush({ config, names: ["parallel-a"], force: false }),
+  pluginPush({ config, names: ["parallel-b"], force: false }),
+]);
+
+check("two overlapping pushes both land", () => {
+  assert.deepEqual(concurrent[0].pushed, ["parallel-a"]);
+  assert.deepEqual(concurrent[1].pushed, ["parallel-b"]);
+  const files = sh(["ls-tree", "-r", "--name-only", "main"], remote);
+  assert.match(files, /parallel-a\/package\.json/);
+  assert.match(files, /parallel-b\/package\.json/);
+});
+
+check("neither commit was lost", () => {
+  const log = sh(["log", "--pretty=%s", "main"], remote);
+  assert.match(log, /parallel-a/);
+  assert.match(log, /parallel-b/);
+});
+
+console.log("startup sync semantics");
+
+// The startup run must be a one-shot: after it, nothing changes until the next
+// process start. That is checked here on the operation it calls, since the
+// scheduler itself is a setTimeout owned by the plugin.
+const startupBase = sh(["rev-parse", "main"], remote).trim();
+const firstStartup = await pluginAutoSync({ config });
+check("a startup run publishes whatever is pending", () => {
+  // parallel-a and parallel-b were already pushed above, so this is a no-op.
+  assert.equal(firstStartup, null);
+  assert.equal(sh(["rev-parse", "main"], remote).trim(), startupBase);
+});
+
+writePlugin(sourceRoot, "startup-only");
+const firstRealStartup = await pluginAutoSync({ config });
+check("a pending project is published by the startup run", () => {
+  assert.notEqual(firstRealStartup, null);
+  assert.deepEqual(firstRealStartup.pushed, ["startup-only"]);
+});
+
+const settledHead = sh(["rev-parse", "main"], remote).trim();
+const secondStartup = await pluginAutoSync({ config });
+check("a second run is a no-op, so restarting twice adds no commit", () => {
+  assert.equal(secondStartup, null);
+  assert.equal(sh(["rev-parse", "main"], remote).trim(), settledHead);
 });
 
 console.log("bad input");

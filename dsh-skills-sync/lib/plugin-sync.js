@@ -148,8 +148,34 @@ function requireRepoUrl(config) {
   }
 }
 
-/** Read-only comparison, used by both the tool and the background timer. */
+/**
+ * Serializes every operation that touches the plugin clone.
+ *
+ * The clone is a single shared working tree: a startup sync firing while a
+ * manual push is in flight would have both resetting it to `origin/<branch>`
+ * underneath each other, which risks a lost commit or a rejected push. Both
+ * paths go through this lock, so they queue instead.
+ */
+let cloneQueue = Promise.resolve();
+
+function withCloneLock(operation) {
+  const run = cloneQueue.then(operation, operation);
+  // Keep the chain alive even when this operation rejects, so one failure does
+  // not wedge every later call.
+  cloneQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** Read-only comparison, used by both the tool and the startup sync. */
 export async function pluginStatus({ config }) {
+  return withCloneLock(() => readPluginState({ config }));
+}
+
+/** Read-only comparison, used by both the tool and the startup sync. */
+async function readPluginState({ config }) {
   requireRepoUrl(config);
   const { rows, state, perRoot } = await load({ config });
 
@@ -229,6 +255,10 @@ export async function pluginStatus({ config }) {
  * published until it is removed on GitHub.
  */
 export async function pluginPush({ config, names, force = false, message }) {
+  return withCloneLock(() => runPluginPush({ config, names, force, message }));
+}
+
+async function runPluginPush({ config, names, force = false, message }) {
   requireRepoUrl(config);
   const { rows, localPlugins, state } = await load({ config });
 
@@ -333,10 +363,15 @@ export async function pluginPush({ config, names, force = false, message }) {
  * human's edit.
  */
 export async function pluginAutoSync({ config }) {
-  const status = await pluginStatus({ config });
-  if (status.counts.push === 0) return null;
-  const result = await pluginPush({ config, names: [], force: false });
-  return result.pushed.length > 0 ? result : null;
+  // One lock for the whole check-then-publish sequence: taking it twice would
+  // deadlock, and checking outside the lock would let a manual push land
+  // between the status and the publish.
+  return withCloneLock(async () => {
+    const status = await readPluginState({ config });
+    if (status.counts.push === 0) return null;
+    const result = await runPluginPush({ config, names: [], force: false });
+    return result.pushed.length > 0 ? result : null;
+  });
 }
 
 /** Diagnostics for the plugin half. */
@@ -348,7 +383,9 @@ export function pluginDiagnose({ config }) {
     lines.push(`  ${root}: ${existsSync(root) ? "exists" : "MISSING"}`);
   }
   lines.push(
-    `auto sync: ${config.autoSync.enabled ? `every ${config.autoSync.intervalMinutes} min` : "off"}`,
+    config.autoSync.enabled
+      ? `startup sync: on (runs once, ${config.autoSync.startupDelaySeconds}s after startup)`
+      : "startup sync: off",
   );
   return { report: lines.join("\n") };
 }

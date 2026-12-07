@@ -57,14 +57,24 @@ export function normalizeConfig(config, defaults = {}) {
     .filter(Boolean);
 
   const autoRaw = raw.autoSync ?? defaults.autoSync ?? {};
-  const interval = Number(autoRaw.intervalMinutes ?? autoRaw.interval ?? 30);
   const autoSync = {
-    enabled: autoRaw.enabled === true,
-    intervalMinutes: Number.isFinite(interval) && interval >= 1 ? Math.round(interval) : 30,
+    // On by default: one sync per startup is the whole point of the setting,
+    // and a row that omits `autoSync` should still get it. Set
+    // `autoSync.enabled: false` to opt out.
+    enabled: autoRaw.enabled !== false,
     // Pushing is the only automatic write. Pulling on a timer would undo
     // deliberate local edits while the user is not looking.
     plugins: autoRaw.plugins !== false,
     skills: autoRaw.skills === true,
+    /**
+     * How long to wait before the startup run. Activating a plugin must not
+     * start network work while the window is still painting, so the first sync
+     * is deferred by a moment rather than fired inline.
+     */
+    startupDelaySeconds: (() => {
+      const seconds = Number(autoRaw.startupDelaySeconds ?? defaults.startupDelaySeconds ?? 20);
+      return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds) : 20;
+    })(),
   };
 
   return {
@@ -89,11 +99,14 @@ export function normalizeConfig(config, defaults = {}) {
     /**
      * A project whose files changed more recently than this is not published
      * yet. It keeps an editor's half-finished save, or a plugin rewriting its
-     * own files, from turning every tick into a commit.
+     * own files, from turning every run into a commit.
+     *
+     * Kept short on purpose: the startup sync runs once per process, so a
+     * project skipped here is not retried until the next start.
      */
     pluginSettleMs: (() => {
-      const seconds = Number(raw.pluginSettleSeconds ?? defaults.pluginSettleSeconds ?? 120);
-      return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : 120_000;
+      const seconds = Number(raw.pluginSettleSeconds ?? defaults.pluginSettleSeconds ?? 30);
+      return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : 30_000;
     })(),
 
     autoSync,

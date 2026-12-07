@@ -35,6 +35,12 @@ const COMMON_NOTE =
 const PLUGIN_NOTE =
   "One-way plugin publishing: local DSH plugin projects (`package.json` declaring `dsh.bundle.patch`) are uploaded to the MyPlugins repository. Nothing is ever pulled back, and nothing is deleted from the repository.";
 
+/** How many times the startup run retries a temporarily failing repository. */
+const STARTUP_RETRIES = 2;
+
+/** Failures that clear on their own; anything else is reported immediately. */
+const RETRYABLE_ERROR = /429|too many requests|502|503|504|connection (reset|timed out)|could not resolve host|server closed abruptly/i;
+
 function text(value, fallback) {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : fallback;
 }
@@ -286,7 +292,7 @@ export function apply(ctx, config) {
         console.error(`[dsh-skills-sync] cannot register a tool: ${String(error)}`);
       }
     }
-    startAutoSync(ctx, getConfig);
+    startStartupSync(ctx, getConfig);
     return undefined;
   } catch (error) {
     console.error(`[dsh-skills-sync] activation failed: ${String(error)}`);
@@ -295,22 +301,23 @@ export function apply(ctx, config) {
 }
 
 /**
- * Background publishing.
+ * Publish once, shortly after startup.
  *
- * Only pushes are scheduled. A timer that pulled would revert edits made in an
- * editor while the user is not looking, and a timer that forced would overwrite
- * someone else's commit; both are decisions a human has to make.
+ * This runs once per activation and does not repeat. A repeating timer keeps
+ * working in the background whether or not anything changed, which is noise for
+ * a repository that only moves when the user edits something; the startup run
+ * covers the real need — "the machine restarted, catch GitHub up".
  *
- * The first tick waits one interval: activating a plugin must not start network
- * work, and a failure here can never hold up the profile.
+ * Only pushes are performed. A pull here would revert edits made while the
+ * previous session was closed, and a force would overwrite someone else's
+ * commit; both stay manual decisions.
  */
-function startAutoSync(ctx, getConfig) {
+function startStartupSync(ctx, getConfig) {
   const auto = getConfig().autoSync;
   if (!auto.enabled) return;
 
   let stopped = false;
   let timer = null;
-  let running = false;
 
   const stop = () => {
     stopped = true;
@@ -318,48 +325,50 @@ function startAutoSync(ctx, getConfig) {
     timer = null;
   };
 
-  const schedule = () => {
+  const run = async (attempt = 1) => {
+    timer = null;
     if (stopped) return;
-    timer = setTimeout(() => {
-      timer = null;
-      void tick();
-    }, auto.intervalMinutes * 60_000);
-    // A pending timer must not keep the process alive on shutdown.
-    if (typeof timer.unref === "function") timer.unref();
-  };
-
-  const tick = async () => {
-    if (stopped || running) return schedule();
-    running = true;
     try {
       const config = getConfig();
       if (auto.plugins) {
         const result = await pluginAutoSync({ config: pluginConfigOf(config) });
         if (result !== null) {
-          console.error(`[dsh-skills-sync] auto-published: ${result.pushed.join(", ")} (${result.commit})`);
+          console.error(
+            `[dsh-skills-sync] startup publish: ${result.pushed.join(", ")} (${result.commit})`,
+          );
         }
       }
       if (auto.skills) {
-        // Skills auto-push is opt-in and never pulls, for the same reason.
+        // Skills startup push is opt-in and never pulls, for the same reason.
         const result = await push({ config, names: [], force: false });
         if (result.pushed.length > 0) {
-          console.error(`[dsh-skills-sync] auto-pushed skills: ${result.pushed.join(", ")}`);
+          console.error(`[dsh-skills-sync] startup skill push: ${result.pushed.join(", ")}`);
         }
       }
     } catch (error) {
-      // A failed background sync is a log line, never a crash and never a
+      const message = String(error);
+      // The startup run has no second chance, and a rate-limited mirror is the
+      // most likely reason it fails. Retry once after a pause before giving up.
+      if (attempt < STARTUP_RETRIES && RETRYABLE_ERROR.test(message)) {
+        console.error(`[dsh-skills-sync] startup sync will retry: ${message}`);
+        if (!stopped) {
+          timer = setTimeout(() => void run(attempt + 1), 60_000);
+          if (typeof timer.unref === "function") timer.unref();
+        }
+        return;
+      }
+      // A failed startup sync is a log line, never a crash and never a
       // user-facing interruption.
-      console.error(`[dsh-skills-sync] auto-sync skipped: ${String(error)}`);
-    } finally {
-      running = false;
-      schedule();
+      console.error(`[dsh-skills-sync] startup sync skipped: ${message}`);
     }
   };
 
-  schedule();
+  timer = setTimeout(() => void run(), auto.startupDelaySeconds * 1000);
+  // A pending timer must not keep the process alive on shutdown.
+  if (typeof timer.unref === "function") timer.unref();
 
   if (typeof ctx.effect === "function") {
-    ctx.effect(() => stop, "dsh-skills-sync: auto sync timer");
+    ctx.effect(() => stop, "dsh-skills-sync: startup sync");
   }
 }
 

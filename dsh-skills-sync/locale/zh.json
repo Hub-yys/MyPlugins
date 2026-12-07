@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "技能同步 (Skills sync)",
-    "description": "把本机与两个 GitHub 仓库同步。技能是双向的：skills_sync_status 比对 ~/.dsh/skills 与技能仓库，skills_sync_push 把本地技能推上去，skills_sync_pull 把本机没有的技能拉下来。插件是单向的：plugins_sync_status 与 plugins_sync_push 把本地 DSH 插件项目发布到 MyPlugins 仓库，绝不反向拉取，而且两个仓库都不会被删除任何内容。两边都改过的技能或插件只会被报告，不会被覆盖。全程走你自己的 git，凭据、代理与镜像的行为跟终端里一致。可选的后台定时器会按间隔自动发布插件，但它只会推送。同步失败时用 skills_sync_doctor 排查。"
+    "description": "把本机与两个 GitHub 仓库同步。技能是双向的：skills_sync_status 比对 ~/.dsh/skills 与技能仓库，skills_sync_push 把本地技能推上去，skills_sync_pull 把本机没有的技能拉下来。插件是单向的：plugins_sync_status 与 plugins_sync_push 把本地 DSH 插件项目发布到 MyPlugins 仓库，绝不反向拉取，而且两个仓库都不会被删除任何内容。两边都改过的技能或插件只会被报告，不会被覆盖。全程走你自己的 git，凭据、代理与镜像的行为跟终端里一致。它还会在每次 DSH 启动时自动发布一次未发布的插件，并且只会推送。同步失败时用 skills_sync_doctor 排查。"
   }
 }
