@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Local scratch & diagnostics
+_dsh_research/
+*.local.json
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+.vscode/
+.idea/
+*.swp

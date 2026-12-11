@@ -6,6 +6,9 @@ DeepSeek Harness（DSH）插件集合。每个子目录是一个独立的 DSH bu
 | 目录 | 包名 | 一句话 |
 |---|---|---|
 | [`dsh-skills-sync/`](dsh-skills-sync/) | `dsh-skills-sync` | 本地用户技能与 GitHub 技能仓库双向同步：推上去、拉下来、冲突只报告不覆盖 |
+| [`dsh-workbuddy-billing/`](dsh-workbuddy-billing/) | `dsh-workbuddy-billing` | 在每条回复下方显示本轮消耗积分与剩余积分。优先读取 WorkBuddy 上游真实余额差值（measured），上游不可用时自动降级为 token × creditMultiplier 估算（估算）。Shows per-turn credit spend and remaining WorkBuddy credits under each assistant reply, measured from the real upstream balance when available and estimated from tokens × creditMultiplier otherwise. |
+| [`dsh-workbuddy-daily/`](dsh-workbuddy-daily/) | `dsh-workbuddy-daily` | DSH 启动时在后台自动领取 WorkBuddy 积分：每日签到、猫猫旅行、连登档位、成长任务奖励。已完成则跳过，不重复请求。Claims the daily check-in, cat-travel rewards, streak tiers and growth-task rewards once per launch, in the background, and only when the upstream still reports them as unclaimed — a completed day costs a few read-only status calls and nothing else. |
+| [`dsh-github-speed/`](dsh-github-speed/) | `dsh-github-speed` | 按服务类型为 GitHub 流量选择可用镜像，加速 raw 文件与 release 下载。实测分流：raw/release 走镜像，api 与 git 直连，失败自动回退。Never makes a request slower than direct: every rewrite falls back on any error. Speeds up raw.githubusercontent.com and release assets through measured mirrors while leaving the already-fast API and git ref advertisement direct. |
 
 ---
 
